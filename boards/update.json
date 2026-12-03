@@ -3,12 +3,12 @@
   "id": "boards",
   "channels": {
     "stable": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "wire": 1,
       "api": 1,
-      "url": "boards-1.1.0.flux",
-      "sha256": "07898b2b5d4f96e5bbc46bf65ece4b9cc5c93ceaf1feaff19ec1b530c5939b59",
-      "notes": "Initial release"
+      "url": "boards-1.1.1.flux",
+      "sha256": "c2a1e011cb5ff04e0a958a7e9719dd0dcb8bedcf4b055f3535052a9b04c5f51c",
+      "notes": "cups 403=room gone; boards guest-refusal backoff"
     }
   }
 }

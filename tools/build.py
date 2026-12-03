@@ -22,7 +22,10 @@ def main():
     ap.add_argument("--key", required=True)
     ap.add_argument("--channel", default="stable")
     ap.add_argument("--notes", default="")
+    ap.add_argument("--only", default="", help="comma-separated transport ids to build (default: all)")
     args = ap.parse_args()
+
+    only = set(x.strip() for x in args.only.split(",") if x.strip())
 
     env = dict(os.environ, GOFLAGS="-mod=mod", GOPROXY="off")
 
@@ -36,6 +39,8 @@ def main():
     for manifest in sorted(glob.glob(os.path.join(ROOT, "*", "manifest.json"))):
         d = os.path.dirname(manifest)
         tid = os.path.basename(d)
+        if only and tid not in only:
+            continue
         with open(manifest, encoding="utf-8") as f:
             version = json.load(f)["version"]
         name = "%s-%s.flux" % (tid, version)

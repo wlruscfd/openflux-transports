@@ -3,12 +3,12 @@
   "id": "cupsonline",
   "channels": {
     "stable": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "wire": 1,
       "api": 1,
-      "url": "cupsonline-1.1.1.flux",
-      "sha256": "44d21df12532645c2dc501a0202d9526aa0c2a687caeba167f59816b46678fb5",
-      "notes": "cups.online: 8 KB messages, 22 KB batches, one message every 12 ms"
+      "url": "cupsonline-1.1.2.flux",
+      "sha256": "719e1734ad43f34aaae219c86fbf4fc9e0a9c02340102522a186383c61a8deee",
+      "notes": "cups 403=room gone; boards guest-refusal backoff"
     }
   }
 }
