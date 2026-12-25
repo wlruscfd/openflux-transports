@@ -1,0 +1,10 @@
+{
+  "id": "dion",
+  "name": "DION",
+  "version": "1.0.9",
+  "wire": 2,
+  "api": 2,
+  "author": "OpenFlux",
+  "description": "DION WebRTC DataChannel. Guest event chat is used for signaling only.",
+  "update": []
+}

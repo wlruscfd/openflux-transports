@@ -37,6 +37,16 @@
       "update": "https://raw.githubusercontent.com/wlruscfd/openflux-transports/main/pruffme/update.json"
     },
     {
+      "id": "dion",
+      "name": "DION",
+      "update": "https://raw.githubusercontent.com/wlruscfd/openflux-transports/main/dion/update.json"
+    },
+    {
+      "id": "ktalk",
+      "name": "Толк (ktalk)",
+      "update": "https://raw.githubusercontent.com/wlruscfd/openflux-transports/main/ktalk/update.json"
+    },
+    {
       "id": "oneme-webrtc",
       "name": "MAX (WebRTC)",
       "update": "https://raw.githubusercontent.com/wlruscfd/openflux-transports/main/oneme-webrtc/update.json"

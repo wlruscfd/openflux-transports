@@ -363,8 +363,24 @@ function buildWsURL(info) {
   return "wss://" + info.wsHost + "/api/v1/flip/ws?token=" + encodeURIComponent(info.token);
 }
 
+function registerHost(raw) {
+  try {
+    if (typeof registerCarrierHost !== "function" || !raw) return;
+    var h = String(raw).trim();
+    if (!h) return;
+    if (h.indexOf("://") !== -1) {
+      var parsed = url.parse(h);
+      if (parsed && parsed.host) h = parsed.host;
+      else h = h.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "").split(/[\/?#]/)[0];
+    }
+    h = h.replace(/\/.*$/, "");
+    if (h) registerCarrierHost(h);
+  } catch (e) {}
+}
+
 // Authorization: fetch board page and extract token
 async function authorize(boardURL) {
+  registerHost(boardURL);
   var res = await http.fetch({
     url: boardURL,
     method: "GET",
@@ -384,6 +400,8 @@ async function authorize(boardURL) {
   }
 
   var parsed = parseBoardPage(res.body);
+  registerHost(parsed.appURL);
+  registerHost(parsed.wsHost);
   return {
     token: parsed.token,
     payload: parsed.payload,
@@ -463,6 +481,7 @@ async function connectToBoard(attempt) {
     startPingLoop();
 
   } catch (e) {
+    info = null;
     setState("reconnecting", String(e));
     scheduleReconnect(attempt);
   }
@@ -624,6 +643,7 @@ async function checkBoard(raw, rep) {
     throw new wizard.StepError("link", "not an https address of a page");
   }
   rep("link", true, wizard.hostName(link));
+  registerHost(link);
 
   var page = await wizard.send("page", {
     url: link,
@@ -649,6 +669,8 @@ async function checkBoard(raw, rep) {
   } catch (e) {
     throw new wizard.StepError("token", wizard.errText(e));
   }
+  registerHost(binfo.appURL);
+  registerHost(binfo.wsHost);
   var exp = binfo.payload && binfo.payload.exp;
   if (exp && Number(exp) * 1000 < Date.now()) {
     throw new wizard.StepError("token", "the board token has expired");
@@ -718,7 +740,7 @@ var Transport = {
   info: function() {
     return {
       name: "bitrix",
-      version: "1.1.0",
+      version: "1.1.2",
       cookieDomain: "",
       mtu: 0,
       reliable: false,

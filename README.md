@@ -18,7 +18,7 @@ transport stays in the app as the fallback.
 
 ## Releasing a transport
 
-Bump `version` in `<id>/manifest.json`, then:
+Bump `version` in both `<id>/manifest.json` and the script metadata. The build reads `~/oflx-keys/script-signing.key` by default. To specify another path, run
 
 ```bash
 python tools/build.py --server ../openflux-server --key /path/to/transports_priv.key --notes "what changed"
@@ -27,4 +27,8 @@ python tools/build.py --server ../openflux-server --key /path/to/transports_priv
 Commit the new `.flux` and `update.json` together. A change of the wire format needs a new `wire` number and a matching
 node release.
 
-Transports: mailru, cupsonline, yandex, vyandex, boards, oneme-webrtc, oneme-iceinject.
+Transports: mailru, cupsonline, yandex, vyandex, boards, bitrix, pruffme, bitrix-call, dion, ktalk, oneme-webrtc, oneme-iceinject.
+
+## DION
+
+The [DION module](dion/src/dion.js) requires host API 2 and wire 2. It joins a guest event, negotiates WebRTC in the event chat and sends payloads exclusively on an ordered binary DataChannel. It works as client or exit. Bundled releases use the project signing key. Publish only after clients and nodes trust that key.

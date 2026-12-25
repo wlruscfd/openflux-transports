@@ -3,12 +3,12 @@
   "id": "bitrix",
   "channels": {
     "stable": {
-      "version": "1.1.0",
+      "version": "1.1.2",
       "wire": 1,
       "api": 1,
-      "url": "bitrix-1.1.0.flux",
-      "sha256": "60730b82c982a8a3f5251f804c7642b64a93d5c05455cb4f63b893a71e7363f8",
-      "notes": "bitrix 1.1.0: the polished upstream source, signed with the fork key"
+      "url": "bitrix-1.1.2.flux",
+      "sha256": "f4cfbe715d5cb16e21aac0cf2f8b6d87afd48d715a297a9ae6ac1c794e9309aa",
+      "notes": "bitrix 1.1.2: register entry and WebSocket hosts for the assigned proxy pool"
     }
   }
 }

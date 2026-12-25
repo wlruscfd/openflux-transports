@@ -519,18 +519,18 @@ function sendSubscribe() {
   return writeEventObj("dashboard", subscribeEvent(sessionId, participant, slideHash, boardHash));
 }
 
-// sendNotifyPosition: the packet as a cursor move, the format the original
-// client uses. Fire-and-forget: not awaited, a ~35 ms round trip per packet
-// would cap the throughput at a few dozen packets/s. The server's answer
-// (43N[{"result":true}]) is ignored.
-function sendNotifyPosition(bytes) {
+var FRAME_PREFIX = "OFXPM1:";
+
+// sendMarkText: the packet as a transient editing marker. pruffme relays
+// on-mark-text-editing to every participant of the slide and injects the
+// sender's participant; the server no longer relays notify-position.
+function sendMarkText(bytes) {
   writeEventObj("dashboard", {
-    action: "notify-position",
+    action: "mark-text-editing",
     data: {
-      position: { x: base64.encode(bytes), y: 123.0 },
-      vpt: { translate: { x: 0, y: 0 }, scale: 1, whyrugay: 1 },
+      object: FRAME_PREFIX + base64.encode(bytes),
+      isEditing: false,
     },
-    participant: participantHash,
   });
 }
 
@@ -559,6 +559,14 @@ function handleNotifyPosition(data, envelopePart) {
   }
 }
 
+function handleMarkTextEditing(data) {
+  if (!data || typeof data.object !== "string") return;
+  var part = data.participant;
+  if (part && (part.session === sessionId || part.hash === participantHash)) return;
+  if (data.object.indexOf(FRAME_PREFIX) !== 0) return;
+  deliver(data.object.slice(FRAME_PREFIX.length));
+}
+
 function handleMessage(msg) {
   if (msg === "2") { try { sock.send("3"); } catch (e) {} return; } // engine.io ping -> pong
   if (msg === "3") return; // pong, nothing to do
@@ -569,6 +577,7 @@ function handleMessage(msg) {
   var envelope = arr[1];
   if (arr[0] !== "dashboard" || !envelope) return;
   if (envelope.action === "notify-position") handleNotifyPosition(envelope.data, envelope.participant);
+  else if (envelope.action === "on-mark-text-editing") handleMarkTextEditing(envelope.data);
 }
 
 // ---- handshake sync helpers (a small promise-based waiter queue bridges the
@@ -972,7 +981,7 @@ var Transport = {
   info: function () {
     return {
       name: "pruffme",
-      version: "1.2.0",
+      version: "1.3.0",
       cookieDomain: "",
       mtu: 0,
       reliable: false,
@@ -1028,7 +1037,7 @@ var Transport = {
 
   write: function (bytes) {
     if (!sock || !ready || !running) throw new Error("pruffme: not connected");
-    sendNotifyPosition(bytes);
+    sendMarkText(bytes);
   },
 
   close: function () {

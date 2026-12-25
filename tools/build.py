@@ -19,7 +19,7 @@ RAW = "https://raw.githubusercontent.com/wlruscfd/openflux-transports/main"
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", required=True)
-    ap.add_argument("--key", required=True)
+    ap.add_argument("--key", default=os.path.expanduser("~/oflx-keys/script-signing.key"))
     ap.add_argument("--channel", default="stable")
     ap.add_argument("--notes", default="")
     ap.add_argument("--only", default="", help="comma-separated transport ids to build (default: all)")
@@ -45,8 +45,6 @@ def main():
             version = json.load(f)["version"]
         name = "%s-%s.flux" % (tid, version)
         out = os.path.join(d, name)
-        for old in glob.glob(os.path.join(d, tid + "-*.flux")):
-            os.remove(old)
         entry = os.path.join(d, "src", tid + ".js")
         flat = os.path.join(d, tid + ".bundle.js")
         bundle(entry, flat)

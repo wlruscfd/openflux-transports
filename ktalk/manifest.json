@@ -1,0 +1,10 @@
+{
+  "id": "ktalk",
+  "name": "Толк (ktalk)",
+  "version": "0.1.1",
+  "author": "OpenFlux",
+  "description": "ktalk video conference: tunnel packets ride MUC groupchat messages over the XMPP signalling channel.",
+  "wire": 1,
+  "api": 1,
+  "update": []
+}

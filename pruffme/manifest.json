@@ -1,10 +1,10 @@
 {
   "id": "pruffme",
   "name": "pruffme",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "OpenFlux",
-  "description": "PRUFFME: packets ride cursor position updates on a shared whiteboard.",
-  "wire": 1,
+  "description": "PRUFFME: packets ride transient editing markers on a shared whiteboard.",
+  "wire": 2,
   "api": 1,
   "update": [
     "https://raw.githubusercontent.com/p1neappleXpress/OpenFluxTransports/updates/pruffme/update.json"

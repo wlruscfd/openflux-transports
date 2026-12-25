@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "ktalk",
+  "channels": {
+    "stable": {
+      "version": "0.1.1",
+      "wire": 1,
+      "api": 1,
+      "url": "ktalk-0.1.1.flux",
+      "sha256": "df268ba49c8999aca6643ff8abaea77e5b0923bb6c850b17d12814ff42f0783f"
+    }
+  }
+}
