@@ -356,6 +356,503 @@ var connectGen = 0;      // bumped by every connectOnce: a stale attempt closes 
 var bootGen = 0;         // the same for the page fetch / login
 var connectedSince = 0;
 
+var RL_HEADER = 39;
+var RL_MAGIC = [79, 70, 88, 82, 76, 49];
+var RL_DATA = 1;
+var RL_ACK = 2;
+var RL_HELLO = 3;
+var RL_CHUNK = 1400;
+var RL_WINDOW = 64;
+var RL_PACE_MS = 10;
+var RL_RTO_MS = 450;
+var RL_HELLO_MS = 350;
+var RL_NEGOTIATE_MS = 1500;
+var rlSession = ((Math.floor(Math.random() * 0xffffffff) ^ (Date.now() & 0xffffffff)) >>> 0);
+var rlPeerSession = null;
+var rlMode = "probing";
+var rlConnected = false;
+var rlNegotiateAt = 0;
+var rlLastHello = 0;
+var rlNextFrame = 0;
+var rlUnacked = {};
+var rlUnackedCount = 0;
+var rlOutMsgs = [];
+var rlQueuedBytes = 0;
+var rlNextMsg = 0;
+var rlRxAckSeq = -1;
+var rlRxMaskLo = 0;
+var rlRxMaskHi = 0;
+var rlReassembly = {};
+var rlNextDeliver = 0;
+var rlTickTimer = null;
+var rlAckTimer = null;
+var rlAckDirty = false;
+var rlCtrlQueue = [];
+var rlRetryQueue = [];
+var rlDataQueue = [];
+var rlNextTxAt = 0;
+
+function rlToBytes(v) {
+  if (v instanceof Uint8Array) {
+    var c = new Uint8Array(v.length);
+    c.set(v);
+    return c;
+  }
+  if (v && typeof v.byteLength === "number" && typeof v.length === "number") {
+    var t = new Uint8Array(v.length);
+    t.set(v);
+    return t;
+  }
+  return new Uint8Array(v);
+}
+
+function rlPutU16(b, o, n) {
+  b[o] = (n >>> 8) & 255;
+  b[o + 1] = n & 255;
+}
+
+function rlPutU32(b, o, n) {
+  n = n >>> 0;
+  b[o] = (n >>> 24) & 255;
+  b[o + 1] = (n >>> 16) & 255;
+  b[o + 2] = (n >>> 8) & 255;
+  b[o + 3] = n & 255;
+}
+
+function rlGetU16(b, o) {
+  return (b[o] << 8) | b[o + 1];
+}
+
+function rlGetU32(b, o) {
+  return (((b[o] << 24) >>> 0) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+}
+
+function rlHasMagic(b) {
+  if (!b || b.length < RL_HEADER) return false;
+  for (var i = 0; i < 6; i++) if (b[i] !== RL_MAGIC[i]) return false;
+  return true;
+}
+
+function rlBuildFrame(type, seq, msgSeq, fragIdx, fragCount, totalLen, payload) {
+  var plen = payload ? payload.length : 0;
+  var b = new Uint8Array(RL_HEADER + plen);
+  for (var i = 0; i < 6; i++) b[i] = RL_MAGIC[i];
+  b[6] = type;
+  rlPutU32(b, 7, rlSession);
+  rlPutU32(b, 11, seq || 0);
+  rlPutU32(b, 15, rlRxAckSeq < 0 ? 0xffffffff : rlRxAckSeq);
+  rlPutU32(b, 19, rlRxMaskLo >>> 0);
+  rlPutU32(b, 23, rlRxMaskHi >>> 0);
+  rlPutU32(b, 27, msgSeq || 0);
+  rlPutU16(b, 31, fragIdx || 0);
+  rlPutU16(b, 33, fragCount || 0);
+  rlPutU32(b, 35, totalLen || 0);
+  if (plen) b.set(payload, RL_HEADER);
+  return b;
+}
+
+function rlSendFrameRawSafe(frame) {
+  if (!rlConnected) return false;
+  try {
+    rlTxFrame(frame);
+    return true;
+  } catch (e) {
+    rlConnected = false;
+    rlMode = "probing";
+    rlAckDirty = false;
+    rlOnSendError(e);
+    return false;
+  }
+}
+
+function rlFlushTx() {
+  if (!rlConnected) return;
+  var now = Date.now();
+  if (now < rlNextTxAt) return;
+  var kind = "";
+  var item = null;
+  if (rlCtrlQueue.length) {
+    kind = "ctrl";
+    item = rlCtrlQueue.shift();
+  } else if (rlRetryQueue.length) {
+    kind = "retry";
+    item = rlRetryQueue.shift();
+  } else if (rlDataQueue.length) {
+    kind = "data";
+    item = rlDataQueue.shift();
+  }
+  if (item === null) return;
+  var frame;
+  if (kind === "ctrl") {
+    if (item === "hello") frame = rlBuildFrame(RL_HELLO, 0, 0, 0, 0, 0, null);
+    else {
+      frame = rlBuildFrame(RL_ACK, 0, 0, 0, 0, 0, null);
+      rlAckDirty = false;
+    }
+  } else {
+    var u = rlUnacked[item];
+    if (!u) return;
+    var m = u.msg;
+    var start = u.frag * RL_CHUNK;
+    var end = Math.min(m.bytes.length, start + RL_CHUNK);
+    var chunk = m.bytes.subarray ? m.bytes.subarray(start, end) : m.bytes.slice(start, end);
+    frame = rlBuildFrame(RL_DATA, u.seq, m.msgSeq, u.frag, m.fragCount, m.bytes.length, chunk);
+    u.queued = false;
+    u.sentAt = now;
+    if (kind === "retry") u.tries++;
+    rlAckDirty = false;
+  }
+  rlNextTxAt = now + RL_PACE_MS;
+  rlSendFrameRawSafe(frame);
+}
+
+function rlSendHello() {
+  if (!rlConnected) return;
+  rlLastHello = Date.now();
+  if (rlCtrlQueue.indexOf("hello") === -1) rlCtrlQueue.push("hello");
+  rlFlushTx();
+}
+
+function rlScheduleAck() {
+  rlAckDirty = true;
+  if (rlCtrlQueue.indexOf("ack") === -1) rlCtrlQueue.push("ack");
+  rlFlushTx();
+}
+
+function rlMsgInit(m) {
+  if (m.chunkStates) return;
+  m.fragCount = Math.max(1, Math.ceil(m.bytes.length / RL_CHUNK));
+  m.chunkStates = new Array(m.fragCount);
+  for (var i = 0; i < m.fragCount; i++) m.chunkStates[i] = 0;
+  m.acked = 0;
+}
+
+function rlResetOutSeq() {
+  rlUnacked = {};
+  rlUnackedCount = 0;
+  rlNextFrame = 0;
+  rlCtrlQueue = [];
+  rlRetryQueue = [];
+  rlDataQueue = [];
+  rlNextTxAt = 0;
+  var n = 0;
+  for (var i = 0; i < rlOutMsgs.length; i++) {
+    var m = rlOutMsgs[i];
+    m.msgSeq = n++;
+    m.chunkStates = null;
+    m.fragCount = 0;
+    m.acked = 0;
+  }
+  rlNextMsg = n;
+}
+
+function rlApplyAck(ackSeq, maskLo, maskHi) {
+  if (rlPeerSession === null) return;
+  var changed = false;
+  if (ackSeq !== 0xffffffff) {
+    for (var k in rlUnacked) {
+      var u = rlUnacked[k];
+      if (!u) continue;
+      var s = u.seq;
+      var acked = s <= ackSeq;
+      if (!acked && s > ackSeq && s <= ackSeq + 64) {
+        var d = s - ackSeq - 1;
+        acked = d < 32 ? ((maskLo >>> d) & 1) === 1 : ((maskHi >>> (d - 32)) & 1) === 1;
+      }
+      if (!acked) continue;
+      delete rlUnacked[k];
+      rlUnackedCount--;
+      var m = u.msg;
+      if (m && m.chunkStates && m.chunkStates[u.frag] === 1) {
+        m.chunkStates[u.frag] = 2;
+        m.acked++;
+      }
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  var keep = [];
+  for (var i = 0; i < rlOutMsgs.length; i++) {
+    var msg = rlOutMsgs[i];
+    if (msg.chunkStates && msg.fragCount > 0 && msg.acked >= msg.fragCount) {
+      rlQueuedBytes -= msg.bytes.length;
+    } else {
+      keep.push(msg);
+    }
+  }
+  rlOutMsgs = keep;
+}
+
+function rlMarkFrame(seq) {
+  seq = seq >>> 0;
+  if (rlRxAckSeq >= 0 && seq <= rlRxAckSeq) return false;
+  var d = seq - rlRxAckSeq - 1;
+  if (d >= 0 && d < 64) {
+    if (d < 32) {
+      var bit = 1 << d;
+      if ((rlRxMaskLo & bit) !== 0) return false;
+      rlRxMaskLo = (rlRxMaskLo | bit) >>> 0;
+    } else {
+      var bit2 = 1 << (d - 32);
+      if ((rlRxMaskHi & bit2) !== 0) return false;
+      rlRxMaskHi = (rlRxMaskHi | bit2) >>> 0;
+    }
+  }
+  while ((rlRxMaskLo & 1) !== 0) {
+    rlRxAckSeq++;
+    rlRxMaskLo = ((rlRxMaskLo >>> 1) | ((rlRxMaskHi & 1) << 31)) >>> 0;
+    rlRxMaskHi = (rlRxMaskHi >>> 1) >>> 0;
+  }
+  return true;
+}
+
+function rlAcceptFragment(msgSeq, fragIdx, fragCount, totalLen, payload) {
+  msgSeq = msgSeq >>> 0;
+  if (msgSeq < rlNextDeliver) return;
+  if (!fragCount || fragIdx >= fragCount || totalLen > 4 * 1024 * 1024) return;
+  var r = rlReassembly[msgSeq];
+  if (!r) {
+    r = rlReassembly[msgSeq] = {
+      total: totalLen,
+      fragCount: fragCount,
+      frags: new Array(fragCount),
+      got: 0,
+      bytes: 0,
+      complete: null
+    };
+  }
+  if (r.frags[fragIdx]) return;
+  var copy = new Uint8Array(payload.length);
+  copy.set(payload);
+  r.frags[fragIdx] = copy;
+  r.got++;
+  r.bytes += copy.length;
+  if (r.got === r.fragCount) {
+    if (r.bytes !== r.total) return;
+    var out = new Uint8Array(r.total);
+    var off = 0;
+    for (var i = 0; i < r.fragCount; i++) {
+      if (!r.frags[i]) return;
+      out.set(r.frags[i], off);
+      off += r.frags[i].length;
+    }
+    r.complete = out;
+  }
+  while (rlReassembly[rlNextDeliver] && rlReassembly[rlNextDeliver].complete) {
+    var m = rlReassembly[rlNextDeliver];
+    delete rlReassembly[rlNextDeliver];
+    rlNextDeliver++;
+    emit(m.complete);
+  }
+}
+
+function rlHandleBytes(input) {
+  var b = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (!rlHasMagic(b)) return false;
+  var type = b[6];
+  var sender = rlGetU32(b, 7);
+  var seq = rlGetU32(b, 11);
+  var ackSeq = rlGetU32(b, 15);
+  var maskLo = rlGetU32(b, 19);
+  var maskHi = rlGetU32(b, 23);
+  if (rlPeerSession !== sender) {
+    rlPeerSession = sender;
+    rlRxAckSeq = -1;
+    rlRxMaskLo = 0;
+    rlRxMaskHi = 0;
+    rlReassembly = {};
+    rlNextDeliver = 0;
+    rlResetOutSeq();
+  }
+  rlApplyAck(ackSeq, maskLo, maskHi);
+  if (type === RL_HELLO) {
+    if (rlMode !== "reliable") {
+      rlMode = "reliable";
+      rlLastHello = 0;
+      rlSendHello();
+    }
+    for (var k in rlUnacked) if (rlUnacked[k]) rlUnacked[k].sentAt = 0;
+    rlPump();
+    return true;
+  }
+  if (type === RL_ACK) {
+    if (rlMode !== "reliable") rlMode = "reliable";
+    rlPump();
+    return true;
+  }
+  if (type === RL_DATA) {
+    if (rlMode !== "reliable") rlMode = "reliable";
+    if (!rlMarkFrame(seq)) {
+      rlScheduleAck();
+      rlPump();
+      return true;
+    }
+    var msgSeq = rlGetU32(b, 27);
+    var fragIdx = rlGetU16(b, 31);
+    var fragCount = rlGetU16(b, 33);
+    var totalLen = rlGetU32(b, 35);
+    var payload = b.subarray ? b.subarray(RL_HEADER) : b.slice(RL_HEADER);
+    rlAcceptFragment(msgSeq, fragIdx, fragCount, totalLen, payload);
+    rlScheduleAck();
+    rlPump();
+    return true;
+  }
+  return true;
+}
+
+function rlPump() {
+  if (!rlConnected) return;
+  if (rlMode === "probing") {
+    if (Date.now() >= rlNegotiateAt) rlEnterLegacy();
+    else return;
+  }
+  if (rlMode === "legacy") {
+    while (rlOutMsgs.length) {
+      var lm = rlOutMsgs.shift();
+      rlQueuedBytes -= lm.bytes.length;
+      try {
+        rlTxLegacy(lm.bytes);
+      } catch (e) {
+        rlConnected = false;
+        rlMode = "probing";
+        rlOnSendError(e);
+        return;
+      }
+    }
+    return;
+  }
+  if (rlMode !== "reliable") return;
+  var moved = true;
+  while (moved && rlUnackedCount < RL_WINDOW) {
+    moved = false;
+    for (var i = 0; i < rlOutMsgs.length && rlUnackedCount < RL_WINDOW; i++) {
+      var m = rlOutMsgs[i];
+      rlMsgInit(m);
+      var next = -1;
+      for (var j = 0; j < m.fragCount; j++) {
+        if (m.chunkStates[j] === 0) {
+          next = j;
+          break;
+        }
+      }
+      if (next < 0) continue;
+      var seq = rlNextFrame++;
+      rlUnacked[seq] = { seq: seq, msg: m, frag: next, sentAt: 0, tries: 0, queued: true };
+      rlUnackedCount++;
+      m.chunkStates[next] = 1;
+      rlDataQueue.push(seq);
+      moved = true;
+    }
+  }
+  rlFlushTx();
+}
+
+function rlEnterLegacy() {
+  if (rlMode === "legacy") return;
+  rlMode = "legacy";
+  rlUnacked = {};
+  rlUnackedCount = 0;
+  rlCtrlQueue = [];
+  rlRetryQueue = [];
+  rlDataQueue = [];
+  for (var i = 0; i < rlOutMsgs.length; i++) {
+    rlOutMsgs[i].chunkStates = null;
+    rlOutMsgs[i].fragCount = 0;
+    rlOutMsgs[i].acked = 0;
+  }
+  rlPump();
+}
+
+function rlTick() {
+  if (!running) return;
+  var now = Date.now();
+  if (rlConnected && rlMode === "probing") {
+    if (now >= rlNegotiateAt) {
+      rlEnterLegacy();
+    } else if (now - rlLastHello >= RL_HELLO_MS) {
+      rlSendHello();
+    }
+  }
+  if (rlConnected && rlMode === "reliable") {
+    for (var k in rlUnacked) {
+      var u = rlUnacked[k];
+      if (!u || u.queued) continue;
+      var rto = RL_RTO_MS + Math.min(u.tries, 4) * 250;
+      if (now - u.sentAt >= rto) {
+        u.queued = true;
+        rlRetryQueue.push(u.seq);
+      }
+    }
+    rlPump();
+    rlFlushTx();
+  } else if (rlConnected) {
+    rlFlushTx();
+  }
+}
+
+function rlOnConnected() {
+  rlConnected = true;
+  rlMode = "probing";
+  rlNegotiateAt = Date.now() + RL_NEGOTIATE_MS;
+  rlLastHello = 0;
+  rlNextTxAt = 0;
+  rlCtrlQueue = [];
+  if (!rlTickTimer) rlTickTimer = setInterval(rlTick, 10);
+  rlTick();
+}
+
+function rlOnDisconnected() {
+  rlConnected = false;
+  if (rlMode === "reliable") rlMode = "probing";
+  if (rlAckTimer) {
+    clearTimeout(rlAckTimer);
+    rlAckTimer = null;
+  }
+  rlAckDirty = false;
+  rlCtrlQueue = [];
+  rlNextTxAt = 0;
+}
+
+function rlStop() {
+  rlOnDisconnected();
+  if (rlTickTimer) {
+    clearInterval(rlTickTimer);
+    rlTickTimer = null;
+  }
+  rlUnacked = {};
+  rlUnackedCount = 0;
+  rlOutMsgs = [];
+  rlQueuedBytes = 0;
+  rlReassembly = {};
+  rlNextDeliver = 0;
+  rlNextMsg = 0;
+  rlNextFrame = 0;
+  rlRxAckSeq = -1;
+  rlRxMaskLo = 0;
+  rlRxMaskHi = 0;
+  rlPeerSession = null;
+  rlCtrlQueue = [];
+  rlRetryQueue = [];
+  rlDataQueue = [];
+  rlNextTxAt = 0;
+  rlMode = "probing";
+}
+
+function rlWrite(raw) {
+  var bytes = rlToBytes(raw);
+  if (!bytes.length) return;
+  if (rlMode === "legacy" && rlConnected) {
+    rlTxLegacy(bytes);
+    return;
+  }
+  if (rlOutMsgs.length >= 512 || rlQueuedBytes + bytes.length > 8 * 1024 * 1024) {
+    throw new Error("pruffme: send queue full");
+  }
+  rlOutMsgs.push({ msgSeq: rlNextMsg++, bytes: bytes, chunkStates: null, fragCount: 0, acked: 0 });
+  rlQueuedBytes += bytes.length;
+  rlPump();
+}
+
 function randHex(n) {
   var s = "";
   for (var i = 0; i < n; i++) s += "0123456789abcdef"[Math.floor(Math.random() * 16)];
@@ -371,6 +868,23 @@ function fatal(msg) {
 
 function sleep(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+function registerHost(raw) {
+  try {
+    if (typeof registerCarrierHost !== "function" || !raw) return;
+    var h = String(raw).trim();
+    if (!h) return;
+    if (h.indexOf("://") !== -1) {
+      var parsed = url.parse(h);
+      if (parsed && parsed.host) h = parsed.host;
+      else h = h.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "");
+    }
+    h = h.replace(/[\/?#].*$/, "");
+    var colon = h.indexOf(":");
+    if (colon !== -1) h = h.slice(0, colon);
+    if (h) registerCarrierHost(h);
+  } catch (e) {}
 }
 
 // ---- auth / bootstrap ----
@@ -421,6 +935,8 @@ async function enginePost(action, content) {
 }
 
 async function authorize(raw) {
+  registerHost(raw);
+  registerHost("https://" + PRUFFME_BASE);
   var res = await http.fetch({
     url: raw,
     method: "GET",
@@ -448,6 +964,7 @@ async function authorize(raw) {
   }
   // the entries are host names (socket-landingNN.pruffme.com) despite the field's name, "ip"
   socketServers = si.socket_servers.map(function (s) { return s.ip + ":" + (s.vport || SOCKET_PORT_DEFAULT); });
+  for (var ri = 0; ri < socketServers.length; ri++) registerHost(socketServers[ri]);
   serverIdx = Math.floor(Math.random() * socketServers.length);
 
   var lm = await enginePost("login-media", { media: boardHash, questions: [], utms: {}, devices: {} });
@@ -520,18 +1037,34 @@ function sendSubscribe() {
 }
 
 var FRAME_PREFIX = "OFXPM1:";
+var FRAME_PREFIX_V2 = "OFXPM2:";
 
 // sendMarkText: the packet as a transient editing marker. pruffme relays
 // on-mark-text-editing to every participant of the slide and injects the
 // sender's participant; the server no longer relays notify-position.
-function sendMarkText(bytes) {
+function sendMarkTextObject(object) {
+  if (!sock || !ready || !running) throw new Error("pruffme: not connected");
   writeEventObj("dashboard", {
     action: "mark-text-editing",
     data: {
-      object: FRAME_PREFIX + base64.encode(bytes),
+      object: object,
       isEditing: false,
     },
   });
+}
+
+function rlTxFrame(frame) {
+  sendMarkTextObject(FRAME_PREFIX_V2 + base64.encode(frame));
+}
+
+function rlTxLegacy(bytes) {
+  sendMarkTextObject(FRAME_PREFIX + base64.encode(bytes));
+}
+
+function rlOnSendError(e) {
+  if (sock) {
+    try { sock.close(); } catch (err) {}
+  }
 }
 
 // ---- receiving ----
@@ -563,6 +1096,13 @@ function handleMarkTextEditing(data) {
   if (!data || typeof data.object !== "string") return;
   var part = data.participant;
   if (part && (part.session === sessionId || part.hash === participantHash)) return;
+  if (data.object.indexOf(FRAME_PREFIX_V2) === 0) {
+    try {
+      var raw = base64.decode(data.object.slice(FRAME_PREFIX_V2.length));
+      rlHandleBytes(raw);
+    } catch (e) {}
+    return;
+  }
   if (data.object.indexOf(FRAME_PREFIX) !== 0) return;
   deliver(data.object.slice(FRAME_PREFIX.length));
 }
@@ -640,8 +1180,24 @@ async function handshake() {
 
   var subAck = sendSubscribe();
   var prefix = "43" + subAck + "[";
-  var got = await waitFor(function (m) { return m.indexOf(prefix) === 0; }, HANDSHAKE_WAIT_MS);
+  var ackMsg = null;
+  var got = await waitFor(function (m) {
+    if (m.indexOf(prefix) === 0) {
+      ackMsg = m;
+      return true;
+    }
+    return false;
+  }, HANDSHAKE_WAIT_MS);
   if (!got) throw new Error("pruffme: wait subscribe-slide-dashboard ack: timed out");
+  var answer = null;
+  try {
+    var parsed = JSON.parse(ackMsg.slice(prefix.length - 1));
+    answer = Array.isArray(parsed) ? parsed[0] : parsed;
+  } catch (e) {}
+  if (answer && answer.error) throw fatal("pruffme: subscribe rejected: " + JSON.stringify(answer.error));
+  if (answer && answer.editor === false) {
+    throw fatal("pruffme: доска только для просмотра: включите редактирование по ссылке");
+  }
 }
 
 // ---- reconnect / lifecycle ----
@@ -674,6 +1230,10 @@ function connectOnce() {
     function () { /* connected; onSocketClose schedules the next retry when it eventually closes */ },
     function (e) {
       if (myGen !== connectGen) return; // superseded
+      if (e && e.fatal) {
+        giveUp(e);
+        return;
+      }
       closeSocket(); // a half-open socket must not outlive its failed handshake
       setState("reconnecting", String(e));
       scheduleNextConnect();
@@ -682,6 +1242,7 @@ function connectOnce() {
 }
 
 function closeSocket() {
+  rlOnDisconnected();
   ready = false;
   var s = sock;
   sock = null;
@@ -689,6 +1250,7 @@ function closeSocket() {
 }
 
 function onSocketClose() {
+  rlOnDisconnected();
   sock = null;
   ready = false;
   if (connectedSince && Date.now() - connectedSince > 60000) reconnectAttempt = 0;
@@ -718,7 +1280,10 @@ async function connectAndServe(myGen) {
   }
 
   sock = newSock;
-  sock.onmessage = onSocketMessage;
+  sock.onmessage = function (msg) {
+    if (sock !== newSock) return;
+    onSocketMessage(msg);
+  };
   sock.onclose = function () {
     if (sock !== newSock) return; // already replaced/dropped on purpose
     onSocketClose();
@@ -731,6 +1296,7 @@ async function connectAndServe(myGen) {
   connectedSince = Date.now();
   reconnectAttempt = 0;
   setState("connected");
+  rlOnConnected();
 }
 
 // ---- setup wizard ----
@@ -813,6 +1379,8 @@ async function checkBoard(raw, rep) {
     throw new wizard.StepError("link", "not an https address of a page");
   }
   rep("link", true, wizard.hostName(link));
+  registerHost(link);
+  registerHost("https://" + PRUFFME_BASE);
 
   var page = await wizard.send("page", {
     url: link,
@@ -859,6 +1427,7 @@ async function checkBoard(raw, rep) {
   }
   var server = si.socket_servers[Math.floor(Math.random() * si.socket_servers.length)];
   var host = server.ip + ":" + (server.vport || SOCKET_PORT_DEFAULT);
+  registerHost(host);
   rep("sockets", true, si.socket_servers.length + " servers");
 
   var lm = await engine("login", "login-media", { media: board.hash, questions: [], utms: {}, devices: {} });
@@ -972,6 +1541,7 @@ var urlFromParams = false;
 
 // launch fetches the board and connects to it.
 function launch() {
+  rlStop();
   running = true;
   setState("connecting");
   bootstrap().then(function (ok) { if (ok) connectOnce(); });
@@ -981,11 +1551,11 @@ var Transport = {
   info: function () {
     return {
       name: "pruffme",
-      version: "1.3.0",
+      version: "1.3.1",
       cookieDomain: "",
       mtu: 0,
-      reliable: false,
-      ordered: false,
+      reliable: true,
+      ordered: true,
       params: [
         { key: "url", label: "PRUFFME whiteboard URL", type: "url", required: true,
           description: "The board must have \"anyone with the link can edit\" turned on." },
@@ -1037,11 +1607,12 @@ var Transport = {
 
   write: function (bytes) {
     if (!sock || !ready || !running) throw new Error("pruffme: not connected");
-    sendMarkText(bytes);
+    rlWrite(bytes);
   },
 
   close: function () {
     running = false;
+    rlStop();
     connectGen++;
     bootGen++;
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }

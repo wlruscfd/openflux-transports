@@ -1,7 +1,7 @@
 {
   "id": "pruffme",
   "name": "pruffme",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "author": "OpenFlux",
   "description": "PRUFFME: packets ride transient editing markers on a shared whiteboard.",
   "wire": 2,
