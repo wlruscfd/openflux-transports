@@ -18,7 +18,7 @@ var Transport = {
   info: function () {
     return {
       name: "bitrix-call",
-      version: "1.5.3",
+      version: "1.5.4",
       cookieDomain: "",
       mtu: 0,
       reliable: true,
@@ -554,7 +554,8 @@ var Transport = {
     this._seen[key] = 1;
     this._seenCount++;
     var bytes = base64.decode(parsed.d);
-    self._emittedBytes += bytes.length;
+    var byteLen = bytes.byteLength !== undefined ? bytes.byteLength : bytes.length;
+    this._emittedBytes += byteLen;
     emit(parsed.z ? gzip.decompress(bytes) : bytes);
   },
 

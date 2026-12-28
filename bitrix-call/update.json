@@ -3,12 +3,12 @@
   "id": "bitrix-call",
   "channels": {
     "stable": {
-      "version": "1.5.3",
+      "version": "1.5.4",
       "wire": 1,
       "api": 1,
-      "url": "bitrix-call-1.5.3.flux",
-      "sha256": "b358eed2806cd3f88d665fab9672a25baae0f745e5103dc229d0ff4be357f523",
-      "notes": "bitrix-call 1.5.3: 2KB chunks - minimal message size mode while the phone receive threshold is investigated"
+      "url": "bitrix-call-1.5.4.flux",
+      "sha256": "e55b2ade654e2e10ddf71a9eac44f2b75c949bbe94ba9d8ff9942faddefab17e",
+      "notes": "bitrix-call 1.5.4: fix inbound newMessage emit when global self is absent"
     }
   }
 }
