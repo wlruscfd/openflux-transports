@@ -16,6 +16,7 @@ var pingTimer = null;
 var guestName, slug, session, reconnectTimer;
 var running = false, isExit = false, reconnectAttempt = 0;
 var preferAll = false;
+var guests = 1, lane = 1;
 
 function randBytes(n) { return new Uint8Array(crypto.randomBytes(n)); }
 function utf8(s) { return text.encode(s); }
@@ -344,6 +345,7 @@ async function describe(s, kind) {
     q: kind === "offer" ? (s.offerID || "") : (s.replyID || ""),
     d: pc.localSDP(),
   };
+  if (lane > 1) sig.l = lane;
   s.local = "OFD2:" + b64url(utf8(JSON.stringify(sig)));
   if (kind === "offer") s.offerAt = Date.now();
   await announce(s, true);
@@ -393,6 +395,7 @@ async function sendControl(s, sig) {
 
 async function handleSignal(s, sig) {
   if (!sig || !sig.t || sig.t === s.tag || !s.pc) return;
+  if ((sig.l || 1) !== (lane || 1)) return;
   if (sig.k === "ice") {
     if (!sig.c) return;
     if (s.peer && sig.t !== s.peer) return;
@@ -574,7 +577,11 @@ async function startPeer(s) {
         s.policy = "all";
         preferAll = true;
         resetPeer(s, 45000, true);
-        if (s.peer) sendControl(s, { k: "reset", t: s.tag, g: s.gen || 0 }).catch(function () {});
+        if (s.peer) {
+          var resetSig = { k: "reset", t: s.tag, g: s.gen || 0 };
+          if (lane > 1) resetSig.l = lane;
+          sendControl(s, resetSig).catch(function () {});
+        }
       }
     }, 10000);
   }
@@ -631,20 +638,29 @@ async function connectOnce() {
 var Transport = {
   info: function () {
     return {
-      name: "DION", version: "1.0.9", reliable: true, ordered: true,
+      name: "DION", version: "1.1.1", reliable: true, ordered: true,
       cookieDomain: "https://dion.vc/", scopeCookiesToParentDomain: true,
       params: [
         { key: "url", label: "DION event link", type: "url", required: true },
-        { key: "name", label: "Guest name", type: "text", default: "" }
+        { key: "name", label: "Guest name", type: "text", default: "" },
+        { key: "guests", label: "Guests (lanes)", type: "select", default: "1", options: ["1", "2", "4"] }
       ]
     };
   },
   open: function (cfg) {
     var params = cfg.params || {};
+    var g = parseInt(params.guests || "1", 10);
+    if (isNaN(g)) g = 1;
+    if (g < 1 || g > 4) { setState("dead", "dion: guests must be 1..4"); return; }
+    guests = g;
+    var l = parseInt(params.lane || "1", 10);
+    if (isNaN(l)) l = 1;
+    if (l < 1 || l > guests) { setState("dead", "dion: lane must be 1..guests"); return; }
+    lane = l;
+    isExit = params.exit === true || params.exit === "true";
+    guestName = params.name || "Гость " + hexOf(randBytes(4));
     slug = extractSlug(cfg.url || params.url || "");
     if (!slug) { setState("dead", "invalid DION event link"); return; }
-    isExit = params.exit === true || params.exit === "true";
-    guestName = params.name || "oflx_" + hexOf(randBytes(4));
     running = true;
     reconnectAttempt = 0;
     preferAll = false;
