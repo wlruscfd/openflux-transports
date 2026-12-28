@@ -3,11 +3,11 @@
   "id": "bitrix-call",
   "channels": {
     "stable": {
-      "version": "1.5.2",
+      "version": "1.5.3",
       "wire": 1,
       "api": 1,
       "url": "bitrix-call-1.5.3.flux",
-      "sha256": "2358bcf72da27d28de1a2d0931d1e92882a12a692f46c6f577479d1be044d966",
+      "sha256": "b358eed2806cd3f88d665fab9672a25baae0f745e5103dc229d0ff4be357f523",
       "notes": "bitrix-call 1.5.3: 2KB chunks - minimal message size mode while the phone receive threshold is investigated"
     }
   }
