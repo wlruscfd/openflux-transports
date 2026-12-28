@@ -3,11 +3,11 @@
   "id": "ktalk",
   "channels": {
     "stable": {
-      "version": "0.1.1",
+      "version": "0.1.2",
       "wire": 1,
       "api": 1,
-      "url": "ktalk-0.1.1.flux",
-      "sha256": "df268ba49c8999aca6643ff8abaea77e5b0923bb6c850b17d12814ff42f0783f"
+      "url": "ktalk-0.1.2.flux",
+      "sha256": "2e719bcd6420555bdeee75650613be8cfeeff8a5d547c56783441e497b3da870"
     }
   }
 }

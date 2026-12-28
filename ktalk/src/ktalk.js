@@ -32,7 +32,7 @@ var Transport = {
   info: function () {
     return {
       name: "Толк (ktalk)",
-      version: "0.1.1",
+      version: "0.1.2",
       cookieDomain: "",
       mtu: 0,
       reliable: true,
@@ -87,7 +87,7 @@ var Transport = {
     this._sessions = Math.max(1, Math.min(4, Number(this._params.sessions) || 1));
     this._xmppDomain = String(this._params.xmppDomain || "meet.jitsi");
     this._mucDomain = String(this._params.mucDomain || "muc.meet.jitsi");
-    this._displayName = String(this._params.name || ("OpenFlux " + randChars(4, ALNUM)));
+    this._displayName = String(this._params.name || ("Гость " + randChars(4, ALNUM)));
     this._secret = randChars(15, ALNUM_UP);
     this._sid = randChars(10, ALNUM);
 

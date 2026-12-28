@@ -205,6 +205,22 @@ async function main() {
     T.close();
   }
 
+  // Test 5: default display name is neutral and explicit name is preserved
+  {
+    const env = makeEnv();
+    const T = env.ctx.Transport;
+    await T.open({ url: 'https://x.ktalk.ru/room', params: { flushMs: '1' } });
+    const name = T._displayName;
+    check('t5 default display name is neutral', !name.includes('OpenFlux') && /^Гость [a-z0-9]{4}$/.test(name), name);
+    T.close();
+    const env2 = makeEnv();
+    const T2 = env2.ctx.Transport;
+    await T2.open({ url: 'https://x.ktalk.ru/room', params: { name: 'Мой гость', flushMs: '1' } });
+    check('t5 explicit display name is preserved', T2._displayName === 'Мой гость', T2._displayName);
+    check('t5 info version is 0.1.2', T2.info().version === '0.1.2', T2.info().version);
+    T2.close();
+  }
+
   console.log(failures === 0 ? 'ALL PASS' : failures + ' FAILURES');
   process.exit(failures === 0 ? 0 : 1);
 }
