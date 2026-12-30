@@ -1,6 +1,6 @@
 # Модуль DION
 
-[К README](../README.ru.md) · [English version](dion.md)
+[К README](../README.md) · [English version](dion.md)
 
 [Модуль DION](../dion/src/dion.js) требует host API 2 и wire 2. Он входит в гостевое событие, согласует WebRTC в чате события и передаёт данные только через упорядоченный бинарный DataChannel. Работает как клиент или exit.
 

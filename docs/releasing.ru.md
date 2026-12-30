@@ -1,6 +1,6 @@
 # Выпуск транспорта
 
-[К README](../README.ru.md) · [English version](releasing.md)
+[К README](../README.md) · [English version](releasing.md)
 
 ## Перед подписью
 

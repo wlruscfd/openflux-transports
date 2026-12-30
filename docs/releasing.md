@@ -1,6 +1,6 @@
 # Releasing a transport
 
-[Back to README](../README.md) · [Русская версия](releasing.ru.md)
+[Back to README](../README.en.md) · [Русская версия](releasing.ru.md)
 
 ## Before signing
 
