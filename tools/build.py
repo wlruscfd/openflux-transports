@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Packs and signs every transport and rewrites its update.json.
+"""Packs and signs the catalog transports and rewrites their update.json.
 
-    python tools/build.py --server /path/to/openflux-server --key /path/to/transports_priv.key [--channel stable] [--notes "..."]
+    python tools/build.py --server /path/to/openflux-server --key /path/to/transports_priv.key [--channel stable] [--notes "..."] [--only id,id]
 
-Each <id>/manifest.json + <id>/src/<id>.js (its ../../lib requires inlined) becomes <id>/<id>-<version>.flux, and <id>/update.json points the stable
+Each listed <id>/manifest.json + <id>/src/<id>.js becomes <id>/<id>-<version>.flux, and <id>/update.json points the stable
 channel at it. Clients accept a package only when it verifies under the project key built into the app.
 """
 import argparse
@@ -14,6 +14,38 @@ import subprocess
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 RAW = "https://raw.githubusercontent.com/wlruscfd/openflux-transports/main"
+EXPECTED_MODULES = ("mailru", "cupsonline", "bitrix", "pruffme", "dion", "ktalk", "bitrix-call")
+
+
+def load_catalog():
+    path = os.path.join(ROOT, "catalog.json")
+    with open(path, encoding="utf-8") as f:
+        catalog = json.load(f)
+    if set(catalog) != {"format", "transports"} or catalog.get("format") != 1:
+        raise SystemExit("catalog.json: expected format 1 and only format/transports keys")
+    entries = catalog.get("transports")
+    if not isinstance(entries, list):
+        raise SystemExit("catalog.json: transports must be a list")
+    ids = []
+    for entry in entries:
+        if set(entry) != {"id", "name", "update"}:
+            raise SystemExit("catalog.json: each entry must have only id, name and update")
+        tid = entry["id"]
+        if not isinstance(entry.get("name"), str) or not entry["name"].strip():
+            raise SystemExit("catalog.json: %s has an empty name" % tid)
+        if entry.get("update") != "%s/%s/update.json" % (RAW, tid):
+            raise SystemExit("catalog.json: %s has an unexpected update address" % tid)
+        ids.append(tid)
+    if len(ids) != len(set(ids)):
+        raise SystemExit("catalog.json: duplicate transport id")
+    if set(ids) != set(EXPECTED_MODULES):
+        raise SystemExit("catalog.json: expected exactly %s, got %s" % (", ".join(EXPECTED_MODULES), ", ".join(ids)))
+    found = {os.path.basename(os.path.dirname(path)) for path in glob.glob(os.path.join(ROOT, "*", "manifest.json"))}
+    if found != set(EXPECTED_MODULES):
+        missing = sorted(set(EXPECTED_MODULES) - found)
+        extra = sorted(found - set(EXPECTED_MODULES))
+        raise SystemExit("module directories do not match catalog.json: missing=%s extra=%s" % (missing, extra))
+    return ids
 
 
 def main():
@@ -22,10 +54,14 @@ def main():
     ap.add_argument("--key", default=os.path.expanduser("~/oflx-keys/script-signing.key"))
     ap.add_argument("--channel", default="stable")
     ap.add_argument("--notes", default="")
-    ap.add_argument("--only", default="", help="comma-separated transport ids to build (default: all)")
+    ap.add_argument("--only", default="", help="comma-separated catalog transport ids to build (default: all)")
     args = ap.parse_args()
 
-    only = set(x.strip() for x in args.only.split(",") if x.strip())
+    catalog_ids = load_catalog()
+    only = [x.strip() for x in args.only.split(",") if x.strip()]
+    unknown = sorted(set(only) - set(catalog_ids))
+    if unknown:
+        ap.error("not in catalog.json: " + ", ".join(unknown))
 
     env = dict(os.environ, GOFLAGS="-mod=mod", GOPROXY="off")
 
@@ -36,21 +72,19 @@ def main():
         subprocess.run(["go", "run", "./transport/script/cmd/scriptbundle", "-entry", entry, "-out", out],
                        cwd=args.server, check=True, env=env)
 
-    for manifest in sorted(glob.glob(os.path.join(ROOT, "*", "manifest.json"))):
-        d = os.path.dirname(manifest)
-        tid = os.path.basename(d)
-        if only and tid not in only:
-            continue
+    for tid in only or catalog_ids:
+        base = os.path.join(ROOT, tid)
+        manifest = os.path.join(base, "manifest.json")
         with open(manifest, encoding="utf-8") as f:
             version = json.load(f)["version"]
         name = "%s-%s.flux" % (tid, version)
-        out = os.path.join(d, name)
-        entry = os.path.join(d, "src", tid + ".js")
-        flat = os.path.join(d, tid + ".bundle.js")
+        out = os.path.join(base, name)
+        entry = os.path.join(base, "src", tid + ".js")
+        flat = os.path.join(base, tid + ".bundle.js")
         bundle(entry, flat)
         sign("pack", os.path.abspath(args.key), manifest, flat, out)
         os.remove(flat)
-        sign("index", "-channel=" + args.channel, "-url=" + name, "-notes=" + args.notes, os.path.join(d, "update.json"), out)
+        sign("index", "-channel=" + args.channel, "-url=" + name, "-notes=" + args.notes, os.path.join(base, "update.json"), out)
         print("built", os.path.relpath(out, ROOT))
 
 

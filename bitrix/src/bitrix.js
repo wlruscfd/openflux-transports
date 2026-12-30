@@ -306,15 +306,21 @@ var RL_HELLO = 3;
 var RL_CHUNK = 1024;
 var RL_WINDOW = 64;
 var RL_PACE_MS = 20;
-var RL_RTO_MS = 450;
+var RL_RTO_MS = 900;
+var RL_RTO_MIN_MS = 450;
+var RL_RTO_MAX_MS = 6000;
 var RL_HELLO_MS = 350;
 var RL_NEGOTIATE_MS = 1500;
 var rlSession = ((Math.floor(Math.random() * 0xffffffff) ^ (Date.now() & 0xffffffff)) >>> 0);
+var rlHelloNonce = 0;
+var rlPeerHelloNonce = null;
 var rlPeerSession = null;
 var rlMode = "probing";
 var rlConnected = false;
 var rlNegotiateAt = 0;
 var rlLastHello = 0;
+var rlSrtt = 0;
+var rlRttvar = 0;
 var rlNextFrame = 0;
 var rlUnacked = {};
 var rlUnackedCount = 0;
@@ -393,6 +399,28 @@ function rlBuildFrame(type, seq, msgSeq, fragIdx, fragCount, totalLen, payload) 
   return b;
 }
 
+function rlNewNonce() {
+  var n = ((Math.floor(Math.random() * 0xffffffff) ^ (Date.now() & 0xffffffff)) >>> 0);
+  return n === 0 ? 1 : n;
+}
+
+function rlRtoBase() {
+  if (!rlSrtt) return RL_RTO_MS;
+  var rto = Math.round(rlSrtt + Math.max(200, 4 * rlRttvar));
+  return Math.max(RL_RTO_MIN_MS, Math.min(RL_RTO_MAX_MS, rto));
+}
+
+function rlUpdateRtt(sample) {
+  if (!(sample >= 0) || sample > 10000) return;
+  if (!rlSrtt) {
+    rlSrtt = sample;
+    rlRttvar = sample / 2;
+    return;
+  }
+  rlRttvar = 0.75 * rlRttvar + 0.25 * Math.abs(rlSrtt - sample);
+  rlSrtt = 0.875 * rlSrtt + 0.125 * sample;
+}
+
 function rlSendFrameRawSafe(frame) {
   if (!rlConnected) return false;
   try {
@@ -447,7 +475,7 @@ function rlFlushTx() {
   if (item === null) return;
   var frame;
   if (kind === "ctrl") {
-    if (item === "hello") frame = rlBuildFrame(RL_HELLO, 0, 0, 0, 0, 0, null);
+    if (item === "hello") frame = rlBuildFrame(RL_HELLO, 0, rlHelloNonce, 0, 0, 0, null);
     else {
       frame = rlBuildFrame(RL_ACK, 0, 0, 0, 0, 0, null);
       rlAckDirty = false;
@@ -498,27 +526,28 @@ function rlResetOutSeq() {
 
 function rlApplyAck(ackSeq, maskLo, maskHi) {
   if (rlPeerSession === null) return;
+  var baseSeq = ackSeq === 0xffffffff ? -1 : ackSeq;
+  var now = Date.now();
   var changed = false;
-  if (ackSeq !== 0xffffffff) {
-    for (var k in rlUnacked) {
-      var u = rlUnacked[k];
-      if (!u) continue;
-      var s = u.seq;
-      var acked = s <= ackSeq;
-      if (!acked && s > ackSeq && s <= ackSeq + 64) {
-        var d = s - ackSeq - 1;
-        acked = d < 32 ? ((maskLo >>> d) & 1) === 1 : ((maskHi >>> (d - 32)) & 1) === 1;
-      }
-      if (!acked) continue;
-      delete rlUnacked[k];
-      rlUnackedCount--;
-      var m = u.msg;
-      if (m && m.chunkStates && m.chunkStates[u.frag] === 1) {
-        m.chunkStates[u.frag] = 2;
-        m.acked++;
-      }
-      changed = true;
+  for (var k in rlUnacked) {
+    var u = rlUnacked[k];
+    if (!u) continue;
+    var s = u.seq;
+    var acked = baseSeq >= 0 && s <= baseSeq;
+    if (!acked && s > baseSeq && s <= baseSeq + 64) {
+      var d = s - baseSeq - 1;
+      acked = d < 32 ? ((maskLo >>> d) & 1) === 1 : ((maskHi >>> (d - 32)) & 1) === 1;
     }
+    if (!acked) continue;
+    if (!u.queued && u.tries === 0 && u.sentAt > 0) rlUpdateRtt(now - u.sentAt);
+    delete rlUnacked[k];
+    rlUnackedCount--;
+    var m = u.msg;
+    if (m && m.chunkStates && m.chunkStates[u.frag] === 1) {
+      m.chunkStates[u.frag] = 2;
+      m.acked++;
+    }
+    changed = true;
   }
   if (!changed) return;
   var keep = [];
@@ -601,22 +630,30 @@ function rlHandleBytes(input) {
   if (!rlHasMagic(b)) return false;
   var type = b[6];
   var sender = rlGetU32(b, 7);
+  if (sender === rlSession) return true;
   var seq = rlGetU32(b, 11);
   var ackSeq = rlGetU32(b, 15);
   var maskLo = rlGetU32(b, 19);
   var maskHi = rlGetU32(b, 23);
-  if (rlPeerSession !== sender) {
+  var peerChanged = rlPeerSession !== sender;
+  if (peerChanged) {
     rlPeerSession = sender;
+    rlPeerHelloNonce = null;
     rlRxAckSeq = -1;
     rlRxMaskLo = 0;
     rlRxMaskHi = 0;
     rlReassembly = {};
     rlNextDeliver = 0;
+    rlMode = "probing";
+    rlLastHello = 0;
     rlResetOutSeq();
   }
-  rlApplyAck(ackSeq, maskLo, maskHi);
+  if (!peerChanged) rlApplyAck(ackSeq, maskLo, maskHi);
   if (type === RL_HELLO) {
-    if (rlMode !== "reliable") {
+    var helloNonce = rlGetU32(b, 27);
+    var newHello = rlPeerHelloNonce !== helloNonce;
+    rlPeerHelloNonce = helloNonce;
+    if (newHello || rlMode !== "reliable") {
       rlMode = "reliable";
       rlLastHello = 0;
       rlSendHello();
@@ -724,10 +761,11 @@ function rlTick() {
     }
   }
   if (rlConnected && rlMode === "reliable") {
+    var baseRto = rlRtoBase();
     for (var k in rlUnacked) {
       var u = rlUnacked[k];
       if (!u || u.queued) continue;
-      var rto = RL_RTO_MS + Math.min(u.tries, 4) * 250;
+      var rto = Math.min(RL_RTO_MAX_MS, baseRto * Math.pow(2, Math.min(u.tries, 3)));
       if (now - u.sentAt >= rto) {
         u.queued = true;
         rlRetryQueue.push(u.seq);
@@ -743,6 +781,7 @@ function rlTick() {
 function rlOnConnected() {
   rlConnected = true;
   rlMode = "probing";
+  rlHelloNonce = rlNewNonce();
   rlNegotiateAt = Date.now() + RL_NEGOTIATE_MS;
   rlLastHello = 0;
   rlNextTxAt = 0;
@@ -781,6 +820,10 @@ function rlStop() {
   rlRxMaskLo = 0;
   rlRxMaskHi = 0;
   rlPeerSession = null;
+  rlPeerHelloNonce = null;
+  rlHelloNonce = 0;
+  rlSrtt = 0;
+  rlRttvar = 0;
   rlCtrlQueue = [];
   rlRetryQueue = [];
   rlDataQueue = [];
@@ -1308,7 +1351,7 @@ var Transport = {
   info: function() {
     return {
       name: "bitrix",
-      version: "1.1.3",
+      version: "1.1.4",
       cookieDomain: "",
       mtu: 0,
       reliable: true,

@@ -3,12 +3,12 @@
   "id": "pruffme",
   "channels": {
     "stable": {
-      "version": "1.3.1",
+      "version": "1.3.2",
       "wire": 2,
       "api": 1,
-      "url": "pruffme-1.3.1.flux",
-      "sha256": "b6311141bf93c24bdecd4b41daed92f6fcce28f9b15dc670d5a6ea1076f151ef",
-      "notes": "pruffme 1.3.1 reliability and carrier fixes"
+      "url": "pruffme-1.3.2.flux",
+      "sha256": "35a45420e6065d61344f881c7f1c8aa466fb9c55b66a288d236314b76664e3f1",
+      "notes": "pruffme reliability fixes"
     }
   }
 }

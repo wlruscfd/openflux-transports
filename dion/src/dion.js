@@ -15,7 +15,7 @@ var lastSendAt = 0;
 var pingTimer = null;
 var guestName, slug, session, reconnectTimer;
 var running = false, isExit = false, reconnectAttempt = 0;
-var preferAll = false;
+var preferAll = true;
 var guests = 1, lane = 1;
 
 function randBytes(n) { return new Uint8Array(crypto.randomBytes(n)); }
@@ -638,7 +638,7 @@ async function connectOnce() {
 var Transport = {
   info: function () {
     return {
-      name: "DION", version: "1.1.1", reliable: true, ordered: true,
+      name: "DION", version: "1.1.2", reliable: true, ordered: true,
       cookieDomain: "https://dion.vc/", scopeCookiesToParentDomain: true,
       params: [
         { key: "url", label: "DION event link", type: "url", required: true },
@@ -663,7 +663,7 @@ var Transport = {
     if (!slug) { setState("dead", "invalid DION event link"); return; }
     running = true;
     reconnectAttempt = 0;
-    preferAll = false;
+    preferAll = true;
     connectOnce();
   },
   write: function (bytes) {

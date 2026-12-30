@@ -27,7 +27,15 @@ python tools/build.py --server ../openflux-server --key /path/to/transports_priv
 Commit the new `.flux` and `update.json` together. A change of the wire format needs a new `wire` number and a matching
 node release.
 
-Transports: mailru, cupsonline, yandex, vyandex, boards, bitrix, pruffme, bitrix-call, dion, ktalk, oneme-webrtc, oneme-iceinject.
+Run the read-only validator after changing a module, manifest, update index or catalog:
+
+```bash
+python tools/check.py
+```
+
+It checks the seven listed modules and their sources, manifests, updates, package hashes and `catalog.json` consistency.
+
+Transports: mailru, cupsonline, bitrix, pruffme, dion, ktalk, bitrix-call.
 
 ## DION
 

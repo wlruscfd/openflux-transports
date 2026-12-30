@@ -3,11 +3,11 @@
   "id": "dion",
   "channels": {
     "stable": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "wire": 2,
       "api": 2,
-      "url": "dion-1.1.1.flux",
-      "sha256": "333404ac30d6353c4fd62091487e0bfcbcae95ea164c4c46c6feef3bee153c73"
+      "url": "dion-1.1.2.flux",
+      "sha256": "28eb50483a48cb6f1e511ecffc64acfa912c5daa53537f9af6106f4cfb2006b3"
     }
   }
 }
