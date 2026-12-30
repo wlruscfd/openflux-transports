@@ -1,42 +1,60 @@
 # openflux-transports
 
-Signed transport packages that the OpenFlux app downloads and uses in place of its built-in implementation. The built-in
-transport stays in the app as the fallback.
+**English** | [Русский](README.ru.md)
 
-- `catalog.json` is the list of transports: the app reads it from `main` and installs and updates everything it lists, so adding or
-  dropping a transport is an edit of that file. A package is only used where the app has a built-in transport of the same id to
-  replace and fall back to (today `mailru` and `cupsonline`); the others are downloaded and kept until an app version wires them in.
-- `<id>/manifest.json`, `<id>/src/<id>.js` are the source of a transport (JS, run by the app's script host); shared code is in `lib/`.
-- `<id>/<id>-<version>.flux` is the signed package, `<id>/update.json` the index the app follows.
+Signed JavaScript transport packages and the catalog used by the OpenFlux Android app. The app downloads a package listed in `catalog.json` and runs it in its script host instead of the built-in transport of the same id.
 
-## How an update reaches a phone
+## Where it fits
 
-1. The app fetches `catalog.json` and each `update.json`, and downloads a newer package if the sha256 matches.
-2. The package must verify under the project key built into the app, and keep the same wire format (`wire`).
-3. If the new version does not connect within 45 s while the built-in transport does, twice, the app rolls back to the
-   previous package, or to the built-in transport when there is none.
+| Repository | Relation |
+| --- | --- |
+| [openflux-app](https://github.com/wlruscfd/openflux-app) | Downloads `catalog.json`, `update.json` and packages; verifies signatures and rolls back on failure |
+| [openflux-server](https://github.com/wlruscfd/openflux-server) | Embeds `bitrix`, `pruffme` and `bitrix-call` packages for nodes and verifies project signatures |
+| [openflux-relay](https://github.com/wlruscfd/openflux-relay) | Keeps its own pinned copies of the three public script packages |
 
-## Releasing a transport
-
-Bump `version` in both `<id>/manifest.json` and the script metadata. The build reads `~/oflx-keys/script-signing.key` by default. To specify another path, run
-
-```bash
-python tools/build.py --server ../openflux-server --key /path/to/transports_priv.key --notes "what changed"
-```
-
-Commit the new `.flux` and `update.json` together. A change of the wire format needs a new `wire` number and a matching
-node release.
-
-Run the read-only validator after changing a module, manifest, update index or catalog:
+## Quick start
 
 ```bash
 python tools/check.py
+python tools/check.py --server ../server --relay ../openflux-relay --antinet ../openflux-antinet-module --app ../app
 ```
 
-It checks the seven listed modules and their sources, manifests, updates, package hashes and `catalog.json` consistency.
+`tools/check.py` is read-only. It checks the seven active modules (`mailru`, `cupsonline`, `bitrix`, `pruffme`, `dion`, `ktalk`, `bitrix-call`), `catalog.json`, manifest/source/update/package versions, SHA-256 values, and optionally signatures against `server/transport/script/trust.go`, bundled sources and copies in the server node packages, relay `scriptpkgs`, embedded AntiNet node packages and app assets. Python 3 is required; `--server` needs Go to build `scriptsign`/`scriptbundle`.
 
-Transports: mailru, cupsonline, bitrix, pruffme, dion, ktalk, bitrix-call.
+## Build and check
 
-## DION
+The transport list, versions and package names live in `catalog.json` and each module's `manifest.json` — do not keep a second hard-coded list here. Version rules:
 
-The [DION module](dion/src/dion.js) requires host API 2 and wire 2. It joins a guest event, negotiates WebRTC in the event chat and sends payloads exclusively on an ordered binary DataChannel. It works as client or exit. Bundled releases use the project signing key. Publish only after clients and nodes trust that key.
+- `manifest.json` version, script metadata version, `update.json` stable version and the `<id>-<version>.flux` file name must match.
+- A package must verify under a project key trusted by the app/server; `wire` and `api` changes need matching clients and nodes.
+- Bump both `manifest.json` and the script metadata before signing; check the result with `tools/check.py --server ../server --app ../app`.
+
+The normal signing entry point is `../tools/Sign-Transports.ps1 -Only <id>` from the workspace root. It uses the shared key in `~/oflx-keys/script-signing.key`, writes `build/signed-transports`, updates the repository package and copies the result into the node/app where applicable. `tools/build.py` remains a fallback packer for a standalone checkout. Details: [docs/releasing.md](docs/releasing.md).
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `catalog.json` | List of transports the app reads from `main` |
+| `<id>/manifest.json`, `<id>/src/<id>.js` | Source metadata and script |
+| `<id>/update.json`, `<id>/<id>-<version>.flux` | Stable channel index and signed package |
+| `lib/` | Shared modules inlined by `scriptbundle` |
+| `tools/check.py` | Read-only version, package, catalog and optional signature check |
+| `tools/build.py` | Fallback packer/signer for a standalone checkout |
+| `docs/` | Release process and DION notes |
+
+## Documentation
+
+- [Release process](docs/releasing.md)
+- [DION](docs/dion.md)
+- [Scripted transports in the server](https://github.com/wlruscfd/openflux-server/blob/main/docs/scripted-transports.md)
+
+## Limitations
+
+- Adding or dropping a transport is a catalog change; the app only uses packages whose id and `wire` it supports.
+- Publishing is a separate decision: a local commit or signed package does not update the public catalog automatically.
+- `python tools/check.py` reports mismatches without modifying packages; fix source/manifest/update together rather than editing a signed package.
+
+## License
+
+Packages follow the OpenFlux project license (GNU GPL v3.0 or later); see the [openflux-server](https://github.com/wlruscfd/openflux-server) repository for license texts.

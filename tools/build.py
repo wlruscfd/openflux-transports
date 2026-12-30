@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Packs and signs the catalog transports and rewrites their update.json.
+"""Legacy fallback packer: packs and signs the catalog transports and rewrites their update.json.
+
+Prefer the workspace wrapper ../tools/Sign-Transports.ps1 -Only <id>; this script remains
+for a standalone checkout without the workspace root.
 
     python tools/build.py --server /path/to/openflux-server --key /path/to/transports_priv.key [--channel stable] [--notes "..."] [--only id,id]
 
